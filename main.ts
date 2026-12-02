@@ -7,23 +7,27 @@ import { join } from 'node:path';
 const UNK = 0, FIL = 1, EMP = 2;
 
 // Shared scratch for line DP (single-threaded, never re-entered).
+// workUsed counts lineSolve calls: the deterministic proxy for time. A puzzle
+// is abandoned when it exceeds WORK_BUDGET so the whole set always finishes
+// well inside the 60 s wall, even on a slower machine or a harder draw.
+let workUsed = 0;
+const WORK_BUDGET = 80000;
 const MAXN = 80, MAXK = 40, MAXW = MAXK + 1;
 const pref = new Uint8Array((MAXN + 1) * MAXW);
 const suff = new Uint8Array((MAXN + 1) * MAXW);
 const empPre = new Int16Array(MAXN + 1);
-const filPre = new Int16Array(MAXN + 1);
 const cntA = new Int32Array((MAXN + 1) * MAXW);
 const lbuf = new Int8Array(MAXN);
 
 // Solve one line: clue = block lengths, known[i] in {UNK,FIL,EMP}.
 // Returns null if infeasible, else {fill, empty} = forced cells.
 function lineSolve(clue, known, n) {
+  workUsed++;
   const k = clue.length;
   const W = k + 1;
-  empPre[0] = 0; filPre[0] = 0;
+  empPre[0] = 0;
   for (let i = 0; i < n; i++) {
     empPre[i + 1] = empPre[i] + (known[i] === EMP ? 1 : 0);
-    filPre[i + 1] = filPre[i] + (known[i] === FIL ? 1 : 0);
   }
   pref[0] = 1;
   for (let j = 1; j <= k; j++) pref[j] = 0; // row 0 boundary (shared scratch: reset)
@@ -115,6 +119,7 @@ function solvePuzzle(rows, cols, w, h, nodeBudget) {
   const n = w * h;
   const grid = new Int8Array(n);
   let nodes = 0;
+  workUsed = 0;
 
   // State shared by the whole puzzle search: line versions (bumped when a cell
   // in the line is set) and probe stamps (row/col versions at last probe of
@@ -232,6 +237,7 @@ function solvePuzzle(rows, cols, w, h, nodeBudget) {
     const q = seed || freshQueues();
     if (propagate(g, q.rq, q.cq, q.rIn, q.cIn, st) < 0) return false;
     for (;;) {
+      if (workUsed > WORK_BUDGET) return false;
       let unk = -1;
       for (let i = 0; i < n; i++) if (g[i] === UNK) { unk = i; break; }
       if (unk === -1) return true;
@@ -254,6 +260,7 @@ function solvePuzzle(rows, cols, w, h, nodeBudget) {
       let forcedAny = false;
       const forcedCells = [];
       for (const cell of cands) {
+        if (workUsed > WORK_BUDGET) return false;
         if (g[cell] !== UNK) continue;
         const cy = Math.floor(cell / w), cx = cell % w;
         if (st.probeR[cell] === st.rowVer[cy] && st.probeC[cell] === st.colVer[cx]) {
@@ -367,8 +374,9 @@ const puzzles = ids.map((id) => ({ id, ...parsePuzzle(readFileSync(join(I, id, '
 // Smallest first: cheap puzzles bank time for the big ones.
 puzzles.sort((a, b) => (a.w * a.h) - (b.w * a.h));
 for (const p of puzzles) {
-  // Node budget scales with size; deterministic (no clock).
-  const budget = 4000 + 40 * p.w * p.h;
+  // Node budget scales inversely with size (big puzzles cost more per node);
+  // the work cap above is the binding limit. Both are deterministic (no clock).
+  const budget = Math.max(30, Math.round(4500 / (p.w + p.h)));
   const { grid, ok } = solvePuzzle(p.rows, p.cols, p.w, p.h, budget);
   const good = ok && verify(p.rows, p.cols, grid, p.w, p.h);
   void good;
