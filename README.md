@@ -18,7 +18,7 @@ Reads `$MAKEFUN_INPUT_DIR/<id>/puzzle.txt` (default `/input`), writes `$MAKEFUN_
 
 - **Line solver**: exact forward/backward DP per row/column (no placement enumeration), computing forced cells to a fixed point.
 - **Probing**: candidate cells from the most-constrained lines are tried both ways; a contradiction forces the other value. Probing runs in batches and skips cells whose row/column is unchanged since their last probe.
-- **Search**: DFS branching on the cell whose probe forces the most, trying the more-constraining value first. Work is budgeted by puzzle size (node budget), never by the clock, so two runs write identical bytes.
+- **Search**: DFS branching on the cell whose probe forces the most, trying the more-constraining value first. Work is budgeted deterministically, never by the clock, so two runs write identical bytes: a per-puzzle cap on line-solver calls plus a size-scaled node budget. A puzzle that exceeds its budget is left with a format-valid (but unscored) grid rather than risking the 60 s wall for the whole set.
 
 ## License
 
